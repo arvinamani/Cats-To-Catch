@@ -91,7 +91,7 @@ namespace LostCatsPrototype
         protected virtual void Finish(bool success)
         {
             Finished = true;
-            foreach (var cat in cats) if (cat) cat.Motor.Stop();
+            foreach (var cat in cats) if (cat && cat.Motor) cat.Motor.Stop();
             Message = success ? "All cats rescued!" : "Time ran out.";
         }
     }

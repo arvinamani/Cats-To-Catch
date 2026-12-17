@@ -92,7 +92,9 @@ namespace LostCatsPrototype
             {
                 var bounds = floor.bounds;
                 center.x = bounds.center.x;
-                center.y = bounds.max.y;
+                // Keep long capsule sweeps above the curb so sidewalk tiles
+                // do not fill the hit buffer or appear to be walls.
+                center.y = bounds.max.y + (manager && manager.ground == floor ? manager.curbHeight : 0);
                 center.z = bounds.center.z;
                 cells = new Vector2Int(Mathf.Max(1, Mathf.CeilToInt(bounds.size.x / step)),
                                        Mathf.Max(1, Mathf.CeilToInt(bounds.size.z / step)));
@@ -186,7 +188,8 @@ namespace LostCatsPrototype
         readonly Collider[] overlaps = new Collider[16];
         readonly RaycastHit[] hits = new RaycastHit[16];
 
-        bool IsObstacle(Collider shape) => !(shape is CharacterController) && shape != Ground;
+        bool IsObstacle(Collider shape) => !(shape is CharacterController) && shape != Ground &&
+            !(manager && manager.ground == Ground && manager.IsFloor(shape));
 
         bool HasSolid(int count)
         {
