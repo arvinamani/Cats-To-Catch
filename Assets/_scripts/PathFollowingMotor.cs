@@ -78,8 +78,9 @@ namespace LostCatsPrototype
         void Tick(float dt)
         {
             Vector3 pos = transform.position;
-            pos.y = grid.Coverage.center.y;
+            pos.y = grid.SurfaceY(pos);
             Vector3 delta = Path[waypoint] - pos;
+            delta.y = 0; // The CharacterController climbs steps and follows gravity.
             float distance = delta.magnitude;
             if (distance < .06f)
             {
@@ -111,6 +112,11 @@ namespace LostCatsPrototype
                 Velocity = Vector3.zero;
                 Replan();
                 return;
+            }
+            if (grid.HasRaisedFloors)
+            {
+                float offset = Mathf.Min(grid.maxStep / Mathf.Max(.001f, Mathf.Abs(transform.lossyScale.y)), body.height);
+                if (!Mathf.Approximately(body.stepOffset, offset)) body.stepOffset = offset;
             }
             body.Move(step + Vector3.down * (2 * dt));
             if (Velocity.sqrMagnitude > .04f)

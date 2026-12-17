@@ -46,6 +46,11 @@ namespace LostCatsPrototype
             EditorGUILayout.LabelField("World X", $"{bounds.min.x:0.##} to {bounds.max.x:0.##}");
             EditorGUILayout.LabelField("World Z", $"{bounds.min.z:0.##} to {bounds.max.z:0.##}");
             EditorGUILayout.Space();
+            EditorGUILayout.PropertyField(serializedObject.FindProperty("detectTownFloors"));
+            EditorGUILayout.PropertyField(serializedObject.FindProperty("additionalFloors"), true);
+            EditorGUILayout.PropertyField(serializedObject.FindProperty("maxFloorHeight"));
+            EditorGUILayout.PropertyField(serializedObject.FindProperty("maxStep"));
+            EditorGUILayout.Space();
             EditorGUILayout.LabelField("Agent clearance", EditorStyles.boldLabel);
             EditorGUILayout.PropertyField(serializedObject.FindProperty("safetyMargin"));
             var agent = grid.AgentSize(out bool hasMotors);

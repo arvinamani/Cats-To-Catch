@@ -3,6 +3,7 @@ using UnityEngine;
 
 namespace LostCatsPrototype
 {
+    [DefaultExecutionOrder(-100)]
     public sealed class GameManager : CatSession
     {
         [Header("Food placement")]
@@ -20,6 +21,51 @@ namespace LostCatsPrototype
         readonly List<Vector3> route = new List<Vector3>();
         public bool Paused { get; private set; }
         float previousRate;
+
+        bool ready;
+
+        void Awake()
+        {
+            // Keep the order of existing assignments, dropping deleted and duplicate entries.
+            var assigned = cats;
+            cats = System.Array.Empty<CatController>();
+            if (assigned != null)
+                foreach (var cat in assigned) Register(cat);
+            foreach (var cat in FindObjectsByType<CatController>()) Register(cat);
+            ready = true;
+        }
+
+        internal void Register(CatController cat)
+        {
+            if (!cat || !cat.isActiveAndEnabled || cat.gameObject.scene != gameObject.scene ||
+                (cat.session && cat.session != this) || System.Array.IndexOf(cats, cat) >= 0) return;
+            cat.session = this;
+            var motor = cat.GetComponent<PathFollowingMotor>();
+            if (!motor.grid) motor.grid = grid;
+            var body = cat.GetComponent<CharacterController>();
+            foreach (var other in cats)
+                if (other && other.isActiveAndEnabled)
+                    Physics.IgnoreCollision(body, other.GetComponent<CharacterController>());
+            System.Array.Resize(ref cats, cats.Length + 1);
+            cats[cats.Length - 1] = cat;
+
+            // Player and walker Start methods cover initial cats. Handle later spawns here.
+            if (!ready) return;
+            if (player && player.TryGetComponent(out CharacterController playerBody))
+                Physics.IgnoreCollision(body, playerBody);
+            foreach (var walker in FindObjectsByType<TownWanderer>())
+                if (walker.streets && walker.streets.game == this)
+                    Physics.IgnoreCollision(body, walker.GetComponent<CharacterController>());
+            if (motor.grid) motor.grid.ResolveMotors();
+        }
+
+        internal void Unregister(CatController cat)
+        {
+            int index = System.Array.IndexOf(cats, cat);
+            if (index < 0) return;
+            System.Array.Copy(cats, index + 1, cats, index, cats.Length - index - 1);
+            System.Array.Resize(ref cats, cats.Length - 1);
+        }
 
         public void SetPaused(bool pause)
         {
@@ -53,7 +99,7 @@ namespace LostCatsPrototype
             if (Paused || !ground) return null;
             var ray = new Ray(eyes.transform.position,eyes.transform.forward);
             if (!Physics.Raycast(ray,out var hit,foodReach,Physics.DefaultRaycastLayers,QueryTriggerInteraction.Ignore)
-                || !IsFloor(hit.collider) || hit.normal.y < .9f) return null;
+                || (!IsFloor(hit.collider) && !grid.IsRaisedFloor(hit.collider)) || hit.normal.y < .9f) return null;
 
             Vector3 point = hit.point;
             if (!grid.Walkable(point) || !grid.FindPath(player.position,point,route) ||

@@ -22,18 +22,19 @@ namespace LostCatsPrototype
 
         void Awake() => idleColor = reticle.color;
         readonly StringBuilder lines = new StringBuilder();
-        int lastTime = -1, lastFood = -1, lastCaptured = -1;
+        int lastTime = -1, lastFood = -1, lastCaptured = -1, lastTotal = -1;
         float refresh;
 
         void LateUpdate()
         {
             var game = gameManager;
             int seconds = Mathf.CeilToInt(game.Remaining);
-            if (seconds != lastTime || lastFood != game.FoodLeft || lastCaptured != game.Captured)
+            if (seconds != lastTime || lastFood != game.FoodLeft || lastCaptured != game.Captured || lastTotal != game.cats.Length)
             {
                 lastTime = seconds;
                 lastFood = game.FoodLeft;
                 lastCaptured = game.Captured;
+                lastTotal = game.cats.Length;
                 string clock = game.duration > 0 ? $"{seconds/60:00}:{seconds%60:00}" : "Untimed";
                 counters.text = $"Cats   {lastCaptured} / {game.cats.Length}      Food   {lastFood}      {clock}";
             }

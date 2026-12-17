@@ -42,6 +42,21 @@ namespace LostCatsPrototype
         readonly List<Vector3> foodPath = new List<Vector3>();
 
         void Awake() => motor = GetComponent<PathFollowingMotor>();
+        void OnEnable()
+        {
+            if (!session)
+                foreach (var manager in FindObjectsByType<GameManager>())
+                    if (manager.gameObject.scene == gameObject.scene) { session = manager; break; }
+            if (session is GameManager game && game) game.Register(this);
+        }
+
+        void OnDisable()
+        {
+            // Rescued cats stay in the total even though their objects are hidden.
+            if (CurrentState != State.Captured && session is GameManager game && game)
+                game.Unregister(this);
+        }
+
         void Start()
         {
             motor.speed = patrolSpeed;

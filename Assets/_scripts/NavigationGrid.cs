@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace LostCatsPrototype
 {
-    // Flat XZ navigation. With auto-fit, scan above the top of the ground collider.
+    // One walkable surface per XZ location. Upper storeys remain obstacles.
     public sealed class NavigationGrid : MonoBehaviour
     {
         [Header("Coverage")]
@@ -15,6 +15,15 @@ namespace LostCatsPrototype
         public Vector2Int size = new Vector2Int(80, 60);
         [Min(.1f), Tooltip("World units per cell. Smaller values give finer paths and take more time to build.")]
         public float cellSize = .5f;
+        [Header("Raised floors")]
+        [Tooltip("Recognize the town's low floor tiles, rugs, decks and concrete steps on obstacle layers.")]
+        public bool detectTownFloors = true;
+        [Tooltip("Other walkable platforms on obstacle layers. Assign only the supporting colliders.")]
+        public Collider[] additionalFloors;
+        [Min(0), Tooltip("Highest floor above the ground in metres. Zero disables raised floors.")]
+        public float maxFloorHeight = .65f;
+        [Min(0), Tooltip("Largest single step up or down in metres. Also sets the cat controller's step offset on raised-floor maps.")]
+        public float maxStep = .26f;
         [Header("Obstacles")]
         [Min(0), Tooltip("Additional room around Character Controllers using this grid, in metres. Smaller margins allow tighter turns.")]
         public float safetyMargin = .05f;
@@ -37,9 +46,18 @@ namespace LostCatsPrototype
         Vector2 footprint;
         PathFollowingMotor[] motors;
         int builtMask;
-        bool[] blocked, closed;
-        float[] cost;
-        int[] parent;
+        [System.NonSerialized] bool[] blocked, closed;
+        [System.NonSerialized] float[] cost, heights;
+        readonly HashSet<Collider> floors = new HashSet<Collider>();
+        // Door frames include a walkable sill and solid jambs in the same mesh.
+        readonly HashSet<Collider> thresholds = new HashSet<Collider>();
+        bool settingsChanged;
+        float baseY;
+        public bool HasRaisedFloors => floors.Count > 0;
+        public bool IsRaisedFloor(Collider shape) => floors.Contains(shape);
+
+        void OnValidate() => settingsChanged = true;
+        [System.NonSerialized] int[] parent;
         readonly List<int> open = new List<int>();
 
         public Collider Ground
@@ -106,14 +124,15 @@ namespace LostCatsPrototype
 
         int Index(int x, int z) => x + z * CellCount.x;
         bool Walk(int x, int z) => x >= 0 && z >= 0 && x < CellCount.x && z < CellCount.y && !blocked[Index(x,z)];
-        Vector3 Center(int i) => origin + new Vector3(i % CellCount.x + .5f, 0, i / CellCount.x + .5f) * spacing;
+        Vector3 Center(int i) => new Vector3(origin.x + (i % CellCount.x + .5f) * spacing,
+            heights[i], origin.z + (i / CellCount.x + .5f) * spacing);
         void Awake() => Rebuild();
 
         // Only rescan static obstacles when the layout or navigation settings change.
         void Update()
         {
             var bounds = GetCoverage(out var cells);
-            if (bounds != Coverage || cells != CellCount || spacing != Mathf.Max(.1f, cellSize) ||
+            if (blocked == null || settingsChanged || bounds != Coverage || cells != CellCount || spacing != Mathf.Max(.1f, cellSize) ||
                 AgentSize(out _) != footprint || ObstacleMask != builtMask)
                 Rebuild();
         }
@@ -135,9 +154,65 @@ namespace LostCatsPrototype
                 blocked = new bool[n];
                 closed = new bool[n];
                 cost = new float[n];
+                heights = new float[n];
                 parent = new int[n];
             }
+            settingsChanged = false;
+            CollectFloors();
             Scan(0, 0, cells.x, cells.y);
+        }
+
+        void CollectFloors()
+        {
+            floors.Clear();
+            thresholds.Clear();
+            baseY = autoFitGround && Ground ? Ground.bounds.max.y : origin.y;
+            if (maxFloorHeight <= 0) return;
+            var center = Coverage.center;
+            center.y = baseY + maxFloorHeight * .5f;
+            var area = Coverage.extents + Vector3.up * (maxFloorHeight * .5f);
+            foreach (var shape in Physics.OverlapBox(center, area, Quaternion.identity, ObstacleMask, QueryTriggerInteraction.Ignore))
+            {
+                if (shape == Ground || shape is CharacterController || shape.attachedRigidbody) continue;
+                if (detectTownFloors && shape is MeshCollider && shape.name.Contains("_Door_"))
+                    thresholds.Add(shape);
+                float top = shape.bounds.max.y;
+                if (top <= origin.y || top > baseY + maxFloorHeight) continue;
+                if (additionalFloors != null && System.Array.IndexOf(additionalFloors, shape) >= 0)
+                {
+                    floors.Add(shape);
+                    continue;
+                }
+                if (!detectTownFloors) continue;
+                string asset = shape.name;
+                if (asset.Contains("_Floor_") || asset.Contains("_Concrete_Steps_") ||
+                    asset.Contains("_Deck_") || asset.Contains("_Rug_")) floors.Add(shape);
+            }
+        }
+
+        // Sample actual supporting geometry so an overhanging prop cannot become a floor.
+        public float SurfaceY(Vector3 point)
+        {
+            if (!HasRaisedFloors) return origin.y;
+            point.y = baseY + maxFloorHeight + .05f;
+            int count = Physics.RaycastNonAlloc(point, Vector3.down, hits, maxFloorHeight + .06f,
+                ObstacleMask, QueryTriggerInteraction.Ignore);
+            float y = origin.y;
+            for (int i = 0; i < count; i++)
+                if (hits[i].normal.y >= .7f && hits[i].point.y > y && IsRaisedFloor(hits[i].collider))
+                    y = hits[i].point.y;
+            // Include the leading edge of the capsule when stepping onto a sill.
+            // Keep the mesh solid for all clearance and visibility tests.
+            if (thresholds.Count != 0 && y > origin.y)
+            {
+                int n = Physics.BoxCastNonAlloc(point, new Vector3(footprint.x, .01f, footprint.x),
+                    Vector3.down, hits, Quaternion.identity, maxFloorHeight + .06f, ObstacleMask,
+                    QueryTriggerInteraction.Ignore);
+                for (int i = 0; i < n; i++)
+                    if (hits[i].normal.y >= .7f && hits[i].point.y > y && thresholds.Contains(hits[i].collider))
+                        y = hits[i].point.y;
+            }
+            return y;
         }
 
         // A newly placed obstacle may have invalidated the cached route. Refresh only
@@ -158,6 +233,7 @@ namespace LostCatsPrototype
             for (int x = xMin; x < xMax; x++)
             {
                 int i = Index(x, z);
+                heights[i] = SurfaceY(Center(i));
                 blocked[i] = !Fits(Center(i));
             }
         }
@@ -168,7 +244,7 @@ namespace LostCatsPrototype
         // Test the controller at its real position, not every possible position in a cell.
         void Capsule(Vector3 p, out Vector3 bottom, out Vector3 top)
         {
-            p.y = Coverage.center.y + .02f;
+            p.y += .02f;
             bottom = p + Vector3.up * footprint.x;
             top = p + Vector3.up * (footprint.y - footprint.x);
         }
@@ -181,14 +257,19 @@ namespace LostCatsPrototype
                 ObstacleMask, QueryTriggerInteraction.Ignore));
         }
 
-        public bool Walkable(Vector3 point) => blocked != null && Fits(point);
+        public bool Walkable(Vector3 point)
+        {
+            if (blocked == null) return false;
+            point.y = SurfaceY(point);
+            return Fits(point);
+        }
 
         // Town props can share a layer with the floor, player and cats. Apply the same
         // exclusions to the grid, steering, sight and food placement, without per-cell garbage.
         readonly Collider[] overlaps = new Collider[16];
         readonly RaycastHit[] hits = new RaycastHit[16];
 
-        bool IsObstacle(Collider shape) => !(shape is CharacterController) && shape != Ground &&
+        bool IsObstacle(Collider shape) => !(shape is CharacterController) && shape != Ground && !IsRaisedFloor(shape) &&
             !(manager && manager.ground == Ground && manager.IsFloor(shape));
 
         bool HasSolid(int count)
@@ -247,14 +328,34 @@ namespace LostCatsPrototype
             delta.y = 0;
             float length = delta.magnitude;
             if (length < .00001f) return true;
-            Capsule(a, out var bottom, out var top);
-            int count = Physics.CapsuleCastNonAlloc(bottom, top, footprint.x, delta / length,
-                hits, length, ObstacleMask, QueryTriggerInteraction.Ignore);
-            return count < hits.Length && !ClosestObstacle(count, out _);
+            // Test intermediate steps even on long smoothed shortcuts. Combine
+            // consecutive level samples into one cast on roads and flat floors.
+            int samples = HasRaisedFloors ? Mathf.CeilToInt(length / .18f) : 1;
+            Vector3 start = a;
+            for (int i = 1; i <= samples; i++)
+            {
+                Vector3 end = i == samples ? b : a + delta * ((float)i / samples);
+                if (i != samples) end.y = SurfaceY(end);
+                float rise = Mathf.Abs(end.y - start.y);
+                if (rise > maxStep + .001f) return false;
+                if (i != samples && rise < .001f) continue;
+                Capsule(start, out var bottom, out var top);
+                Vector3 travel = end - start;
+                int count = Physics.CapsuleCastNonAlloc(bottom, top, footprint.x, travel.normalized,
+                    hits, travel.magnitude, ObstacleMask, QueryTriggerInteraction.Ignore);
+                if (count == hits.Length || ClosestObstacle(count, out _)) return false;
+                start = end;
+            }
+            return true;
         }
 
-        public bool Clear(Vector3 a, Vector3 b) =>
-            Walkable(a) && Walkable(b) && Passage(a, b);
+        public bool Clear(Vector3 a, Vector3 b)
+        {
+            if (blocked == null) return false;
+            a.y = SurfaceY(a);
+            b.y = SurfaceY(b);
+            return Fits(a) && Fits(b) && Passage(a, b);
+        }
 
         // A valid waypoint can be near a wall even when its cell centre is blocked.
         // Connect it only to a reachable node, never through an obstacle.
@@ -302,7 +403,8 @@ namespace LostCatsPrototype
         {
             result.Clear();
             if (blocked == null) Rebuild();
-            from.y = to.y = Coverage.center.y;
+            from.y = SurfaceY(from);
+            to.y = SurfaceY(to);
             if (!Fits(from) || !Fits(to)) return false;
             int start = Anchor(from), goal = Anchor(to);
             if (start < 0 || goal < 0) return false;
@@ -360,7 +462,9 @@ namespace LostCatsPrototype
                 {
                     if ((dx == 0 && dz == 0) || !Walk(x+dx,z+dz)) continue;
                     bool diagonal = dx != 0 && dz != 0;
-                    if (diagonal && (!Walk(x+dx,z) || !Walk(x,z+dz))) continue;
+                    // A full capsule sweep tests the actual diagonal corridor in narrow
+                    // doorways, where an adjacent cell centre may be inside a jamb.
+                    if (diagonal && !HasRaisedFloors && (!Walk(x+dx,z) || !Walk(x,z+dz))) continue;
                     int next = Index(x+dx,z+dz);
                     float tentative = cost[current] + (diagonal ? 1.41421356f : 1f);
                     if (closed[next] || tentative >= cost[next] ||
